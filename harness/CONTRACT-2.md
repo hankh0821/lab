@@ -19,24 +19,24 @@
 
 | 화면 | 보인 금액·문구 |
 |---|---|
-| 목록(식빵·하드빵)의 골드 회원가 | |
-| 상세 회원가 | |
-| 장바구니 단가 / 합계 | |
-| 주문 완료 금액 | |
-| 헤더 배너 문구 | |
+| 목록(식빵·하드빵)의 골드 회원가 | 3,910원 |
+| 상세 회원가 | 3,910원 |
+| 장바구니 단가 / 합계 | 3,920원 / 7,840원 |
+| 주문 완료 금액 | 7,820원 |
+| 헤더 배너 문구 | 「골드 회원 10% 할인」 |
 
-- 업무 규칙으로 계산한 회원가와 다른 화면:
+- 업무 규칙으로 계산한 회원가와 다른 화면: 장바구니(단가 3,920원 · 합계 7,840원). 규칙값은 현재 설정 10%에서 단가 4,350 × (100 − 10) ÷ 100 = 3,915 → 10원 미만 버림 3,910원(P2), 합계 3,910 × 2 = 7,820원(P3).
 
 ### 원인 분석 추천안 — 2단계(원인 · 범위)에 분석이 끝나면 Claude가 채운다(내가 쓰기 확인 창에서 읽고 판단한다)
 
 「함께 영향받는 화면」 = 바꿀 코드를 함께 쓰는 다른 화면이다(예: 문제 1에서는 상품 상세의 별점 · 홈의 종류 메뉴).
 
-- 원인:
-- 추천 방법과 이유:
-- 수정 파일(이 파일만 수정 스킬이 고친다 — 경로만):
-- 건드리지 않을 파일:
-- 함께 영향받는 화면:
-- 영향 요약(한 문장 — 기능마다의 근거는 아래 「영향 범위」 표):
+- 원인: 회원가를 네 곳에서 따로 계산하고, 장바구니는 끝자리 처리가 다르다. 상세(`catalog/shop_views.py:17-19`)는 4,350 × 90 ÷ 100 = 3,915 → 10원 미만 버림 = 3,910원인데, 장바구니(`catalog/shop_views.py:70`)는 `4350 * 0.9` = 3,915를 `ROUND_HALF_UP`으로 10원 단위 반올림해 3,920원(× 2 = 7,840원)이 된다. 주문(`:92`)은 지금 10%에서는 버림이라 7,820원으로 맞지만, 장바구니(`:70`) · 주문(`:92`) · 배너(`templates/partials/header_extra.html:11`)는 할인율 설정을 읽지 않고 숫자를 직접 적어 15%로 바꿔도 따라가지 않는다.
+- 추천 방법과 이유: 이미 설정을 읽고 버림을 하는 `catalog/templatetags/member.py`를 계산하는 한 곳으로 삼는다. 여기서만 설정을 읽는 할인율 조회 필터를 더하고, 상세 · 장바구니 · 주문은 `member_price`를 가져다 쓰고, 배너는 그 필터로 할인율을 적는다. 일반 등급은 정가를 그대로 돌려줘야 한다(지금 식을 일반 등급에 그대로 쓰면 일의 자리가 있는 정가가 버려진다 — P1). 새 파일 `catalog/pricing.py`에 계산을 모으는 방법(파일 5개)보다 바꾸는 파일이 적다(3개).
+- 수정 파일(이 파일만 수정 스킬이 고친다 — 경로만): `catalog/shop_views.py` · `catalog/templatetags/member.py` · `templates/partials/header_extra.html`
+- 건드리지 않을 파일: `bakery/settings.py`(제약 3), `catalog/views.py`, `catalog/models.py`, `catalog/context_processors.py`, `catalog/urls.py`, `catalog/templatetags/bakery_format.py`, `templates/base.html`, `templates/catalog/`, `templates/reservations/`, `reservations/`, `docs/`, `harness/`의 `.py`
+- 함께 영향받는 화면: 상품 목록의 골드 회원가 칸(`member_price`를 함께 쓴다), 머리글을 함께 쓰는 홈 · 픽업 예약 신청 · 예약 완료 화면(상품 목록 · 상세 · 장바구니 · 주문 완료에도 같은 머리글이 있다). 주문 완료 화면은 저장한 금액을 보여 주므로 화면 코드는 그대로이고 새 주문의 저장 값을 따라간다.
+- 영향 요약(한 문장 — 기능마다의 근거는 아래 「영향 범위」 표): 파일 3개를 바꾸면 상품 목록 · 상세 · 장바구니 · 주문 완료의 금액(P1~P3 · C1)과 모든 화면 머리글의 할인율 배너(P4), 설정 반영(G1 · G2)이 영향을 받는다.
 - 자세한 분석: `notes/analysis-2.md`
 
 ## 지킬 기능 (회귀 테스트: 고치기 전후 모두 통과)
@@ -71,7 +71,13 @@
 
 | 바꿀 코드 (파일:함수) | 영향을 받는 기능 (어느 화면의 무엇) | 근거 (쓰는 곳 파일:줄) | 실행하는 테스트 |
 |---|---|---|---|
-| | | | |
+| `catalog/templatetags/member.py:member_price` | 상품 목록의 골드 회원가 칸(P2, G1), 일반 등급에 정가만 보이는 것(P1) | `templates/catalog/product_list.html:14,22` | |
+| `catalog/templatetags/member.py` 새 할인율 조회 필터 | 머리글 배너의 할인율(P4, G1), 설정을 읽는 곳이 한 곳인 것(G2) | `templates/partials/header_extra.html:11` · `templates/base.html:57` | |
+| `catalog/shop_views.py:product_detail` | 상품 상세의 회원가(P2, C1, G1, G2), 일반 등급에 정가만 보이는 것(P1) | `catalog/urls.py:10` · `templates/catalog/product_detail.html:8-9` | |
+| `catalog/shop_views.py:cart_view` | 장바구니의 단가(P1, P2, C1, G1, G2), 줄 금액과 합계(P3) | `catalog/urls.py:12` · `templates/catalog/cart.html:13,15,20` | |
+| `catalog/shop_views.py:order_create` | 주문 완료의 단가 · 주문 금액과 저장되는 주문(P1, P2, P3, C1, G1, G2) | `catalog/urls.py:15` · `catalog/shop_views.py:104-106` · `templates/catalog/order_complete.html:12,14,19` | |
+| `templates/partials/header_extra.html` | 모든 화면(홈 · 상품 목록 · 상세 · 장바구니 · 주문 완료 · 픽업 예약)의 배너 할인율(P4, G1) | `templates/base.html:57` | |
+| `templates/partials/header_extra.html` | 배너는 골드 회원에게만 보인다(새 기능), 머리글의 회원 등급 선택(새 기능) | `templates/partials/header_extra.html:2-11` · `catalog/shop_views.py:32-37` | |
 
 ## 비교표 — 규칙으로 계산한 값과 지금 코드가 낸 값 (3단계에 테스트를 돌린 뒤 Claude가 채운다)
 
