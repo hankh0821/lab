@@ -1,9 +1,9 @@
 """본사 화면: 홈과 상품 목록. 상품 상세·회원 등급·장바구니·주문 화면은 shop_views.py에 있다."""
 
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Prefetch, Q, Subquery, Sum
 from django.shortcuts import get_object_or_404, render
 
-from .models import Category, Product, Review, Store
+from .models import Category, Ingredient, Product, Review, Stock, Store
 
 
 def category_nav():
@@ -26,7 +26,23 @@ def home(request):
 
 def product_list(request):
     """본사 상품 목록. ?category=<slug>로 종류를 고른다. 판매 중지 상품은 보여 주지 않는다(R1)."""
-    products = Product.objects.filter(is_active=True).order_by("category__display_order", "name")
+    # 상품마다 조회하지 않도록 재고 합·별점 합·리뷰 수를 목록 쿼리에 붙인다.
+    # 한 번의 join으로 합치면 합계가 부풀려지므로 서브쿼리를 따로 쓴다.
+    open_stocks = Stock.objects.filter(product=OuterRef("pk"), store__is_open=True).values("product")
+    visible_reviews = Review.objects.filter(product=OuterRef("pk"), is_hidden=False).values("product")
+    products = (
+        Product.objects.filter(is_active=True)
+        .order_by("category__display_order", "name")
+        .select_related("category")
+        .prefetch_related(
+            Prefetch("ingredients", queryset=Ingredient.objects.order_by("name"), to_attr="sorted_ingredients")
+        )
+        .annotate(
+            open_stock_quantity=Subquery(open_stocks.annotate(total=Sum("quantity")).values("total")),
+            visible_rating_total=Subquery(visible_reviews.annotate(total=Sum("rating")).values("total")),
+            visible_review_count=Subquery(visible_reviews.annotate(count=Count("id")).values("count")),
+        )
+    )
     selected = None
     slug = request.GET.get("category")
     if slug:
