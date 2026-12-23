@@ -129,3 +129,29 @@ class FreshValueTest(ListTestCase):
         Review.objects.create(product=product, rating=5)
         after = self.rows()["갱신"]
         self.assertEqual((after["stock"], after["rating"]), ("12개", "5.0 (1)"))
+
+
+class PriceAndCategoryTest(ListTestCase):
+    # 종류 칸에 그 상품의 종류 이름이 보인다
+    def test_c1_category_name_per_row(self):
+        bread = make_category("식빵", "bread", display_order=2)
+        make_product("롤", self.cake)
+        make_product("우유", bread)
+        rows = self.rows()
+        self.assertEqual((rows["롤"]["category"], rows["우유"]["category"]), ("케이크", "식빵"))
+
+    # 정가 칸에 정가가 「4,350원」 형식으로 보인다
+    def test_c2_list_price(self):
+        make_product("큰 값", self.cake, price=4350)
+        make_product("작은 값", self.cake, price=900)
+        rows = self.rows()
+        self.assertEqual((rows["큰 값"]["price"], rows["작은 값"]["price"]), ("4,350원", "900원"))
+
+    # 골드 회원에게만 회원가 칸이 보이고, 정가에서 할인해 10원 미만을 버린다
+    def test_c3_member_price_for_gold_only(self):
+        make_product("회원가", self.cake, price=4350)
+        self.assertNotIn("member_price", self.rows()["회원가"])
+
+        self.client.post("/member/tier/", {"tier": "gold"})
+        row = self.rows()["회원가"]
+        self.assertEqual((row["price"], row["member_price"]), ("4,350원", "3,910원"))
